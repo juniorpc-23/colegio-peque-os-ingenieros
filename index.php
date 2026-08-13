@@ -7,7 +7,7 @@ session_start();
 if (isset($_SESSION['usuario_id'])) {
     if ($_SESSION['rol'] == 'Auxiliar') {
         header("Location: frontend/asistencia/escanear.php");
-    } else if ($_SESSION['rol'] == 'Profesor') {
+    } else if ($_SESSION['rol'] == 'Profesor') { // <--- CORRECCIÓN A MAYÚSCULA
         header("Location: frontend/profesor/mis_cursos.php");
     } else {
         header("Location: frontend/admin/dashboard.php");
@@ -86,4 +86,4 @@ if (isset($_SESSION['usuario_id'])) {
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 </body>
-</html> 
+</html>

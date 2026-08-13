@@ -97,4 +97,4 @@ if (isset($_GET['accion']) && $_GET['accion'] == 'borrar') {
 
 header("Location: ../frontend/admin/usuarios.php");
 exit();
-?>  
+?>

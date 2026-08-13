@@ -229,7 +229,7 @@ $res_roles = $conn->query($sql_roles);
                             </select>
                         </div>
                         <div class="col-md-4 mb-3">
-                            <label class="form-label fw-bold small text-danger">Resetear Contraseña</label>
+                            <label class="form-label fw-bold small text-danger">Nueva Clave para este Usuario</label>
                             <input type="password" name="nueva_password" class="form-control border-danger" placeholder="Dejar vacío para no cambiar">
                         </div>
                     </div>

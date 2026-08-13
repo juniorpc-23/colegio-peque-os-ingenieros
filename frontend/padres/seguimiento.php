@@ -17,8 +17,16 @@ $alumno = $res_alumno->fetch_assoc();
 $id_alumno = $alumno['id'];
 $foto = !empty($alumno['foto']) ? $alumno['foto'] : 'default.jpg';
 
-// ARMAMOS EL NOMBRE DEL SALÓN
-$nombre_salon = $alumno['nivel'] ? $alumno['nivel'] . " - " . $alumno['grado'] . "° " . $alumno['seccion'] : 'Sin asignar';
+// ARMAMOS EL NOMBRE DEL SALÓN (CORRECCIÓN SEGURA PARA EVITAR EL WARNING)
+$nivel = isset($alumno['nivel']) ? $alumno['nivel'] : '';
+$grado = isset($alumno['grado']) ? $alumno['grado'] : '';
+$seccion = isset($alumno['seccion']) ? $alumno['seccion'] : '';
+
+if ($nivel && $grado && $seccion) {
+    $nombre_salon = $nivel . " - " . $grado . "° " . $seccion;
+} else {
+    $nombre_salon = "Sin asignar"; 
+}
 
 // 2. ESTADÍSTICAS ASISTENCIA (Puerta Principal)
 $sql_stats = "SELECT estado, COUNT(*) as total FROM asistencias WHERE id_alumno = '$id_alumno' GROUP BY estado";
