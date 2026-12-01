@@ -124,6 +124,7 @@ $res_roles = $conn->query($sql_roles);
     </div>
 </div>
 
+<!-- Modal Crear Usuario -->
 <div class="modal fade" id="modalCrearUsuario" tabindex="-1">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
@@ -186,6 +187,7 @@ $res_roles = $conn->query($sql_roles);
     </div>
 </div>
 
+<!-- Modal Editar Usuario -->
 <div class="modal fade" id="modalEditarUsuario" tabindex="-1">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
@@ -229,9 +231,15 @@ $res_roles = $conn->query($sql_roles);
                             </select>
                         </div>
                         <div class="col-md-4 mb-3">
-                            <label class="form-label fw-bold small text-danger">Nueva Clave para este Usuario</label>
-                            <input type="password" name="nueva_password" class="form-control border-danger" placeholder="Dejar vacío para no cambiar">
+                            <label class="form-label fw-bold small text-secondary">Nueva Contraseña (Opcional)</label>
+                            <input type="password" name="nueva_password" class="form-control" placeholder="Dejar vacío para mantener la actual">
                         </div>
+                    </div>
+                    
+                    <hr>
+                    <div class="mb-2 bg-light p-3 rounded border border-info border-opacity-25">
+                        <label class="form-label small fw-bold text-info"><i class="bi bi-shield-lock me-1"></i> Autorización de SuperAdmin</label>
+                        <input type="password" name="admin_password" class="form-control border-info" required placeholder="Tu clave actual para autorizar los cambios...">
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -261,5 +269,4 @@ $res_roles = $conn->query($sql_roles);
         new bootstrap.Modal(document.getElementById('modalEditarUsuario')).show();
     }
 </script>
-</body>
-</html>
+<?php include '../includes/footer_admin.php'; ?>

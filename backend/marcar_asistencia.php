@@ -9,7 +9,8 @@ include 'whatsapp_helper.php';
 date_default_timezone_set('America/Lima');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $codigo_barra = isset($_POST['codigo_barra']) ? $_POST['codigo_barra'] : '';
+    // Convertimos siempre a mayúsculas para evitar errores entre el lector y la BD
+    $codigo_barra = isset($_POST['codigo_barra']) ? strtoupper(trim($_POST['codigo_barra'])) : '';
     $fecha_actual = date('Y-m-d');
     $hora_actual = date('H:i:s'); // Ejemplo interno: "08:10:00"
 
@@ -22,6 +23,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     
     $inicio_salida   = "12:30:00"; // Desde a qué hora pueden salir
     $fin_salida      = "15:00:00"; // A qué hora se apaga el escáner
+    
+    // NUEVO DELAY: Minutos mínimos entre el ingreso y la salida para evitar doble escaneo por error
+    $minutos_espera_salida = 15; 
     // ==========================================
 
     if(empty($codigo_barra)) {
@@ -33,10 +37,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $sql_alumno = "SELECT a.*, gs.grado as num_grado, gs.seccion, gs.nivel 
                    FROM alumnos a
                    INNER JOIN grados_secciones gs ON a.id_grado_seccion = gs.id
-                   WHERE a.dni = ? OR a.codigo_barra = ?";
+                   WHERE a.dni = ? OR a.codigo_barra = ? OR a.codigo_nfc = ?";
     
     $stmt = $conn->prepare($sql_alumno);
-    $stmt->bind_param("ss", $codigo_barra, $codigo_barra);
+    $stmt->bind_param("sss", $codigo_barra, $codigo_barra, $codigo_barra);
     $stmt->execute();
     $res_alumno = $stmt->get_result();
 
@@ -48,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $grado_texto = $alumno['num_grado'] . "° " . $alumno['seccion'] . " - " . $alumno['nivel'];
 
         // 2. VERIFICAR QUÉ HA HECHO EL ALUMNO HOY
-        $sql_check = "SELECT id, hora_salida FROM asistencias WHERE id_alumno = ? AND fecha = ?";
+        $sql_check = "SELECT id, hora_llegada, hora_salida FROM asistencias WHERE id_alumno = ? AND fecha = ?";
         $stmt_check = $conn->prepare($sql_check);
         $stmt_check->bind_param("is", $id_alumno, $fecha_actual);
         $stmt_check->execute();
@@ -63,7 +67,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Si le falta marcar la salida...
             if (empty($registro_existente['hora_salida'])) {
                 
-                // REGLAS DE TIEMPO PARA LA SALIDA
+                // --- PROTECCIÓN ANTI DOBLE ESCANEO (DELAY) ---
+                $hora_llegada_db = strtotime($registro_existente['hora_llegada']);
+                $hora_actual_segundos = strtotime($hora_actual);
+                // Calculamos cuántos minutos pasaron desde que ingresó
+                $minutos_transcurridos = round(abs($hora_actual_segundos - $hora_llegada_db) / 60);
+
+                if ($minutos_transcurridos < $minutos_espera_salida) {
+                    echo json_encode([
+                        "status" => "error", 
+                        "mensaje" => "Ya registraste tu ingreso hace apenas $minutos_transcurridos min. Debes esperar antes de salir."
+                    ]);
+                    exit;
+                }
+                // ---------------------------------------------
+
+                // --- COMENTADO TEMPORALMENTE POR PRUEBAS ---
+                /*
                 if ($hora_actual < $inicio_salida) {
                     echo json_encode(["status" => "error", "mensaje" => "Aún es horario de clases. La salida inicia a las " . date("h:i A", strtotime($inicio_salida))]);
                     exit;
@@ -72,21 +92,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     echo json_encode(["status" => "error", "mensaje" => "El horario de salida ya terminó."]);
                     exit;
                 }
+                */
+                // -------------------------------------------
 
-                // Si está en el horario correcto, registramos la salida
+                // Si está en el horario correcto y superó el delay, registramos la salida
                 $sql_update = "UPDATE asistencias SET hora_salida = ? WHERE id = ?";
                 $stmt_upd = $conn->prepare($sql_update);
                 $stmt_upd->bind_param("si", $hora_actual, $registro_existente['id']);
                 $stmt_upd->execute();
 
-                // ENVÍO DE WHATSAPP SALIDA
+                // ENVÍO DE WHATSAPP SALIDA (Se va a la cola)
                 if (!empty($telefono)) {
                     $mensaje = "🏫 *SISTEMA PEQUEÑOS INGENIEROS*\n\n";
                     $mensaje .= "Hola, se registró un movimiento de: *" . $nombre_completo . "*\n";
                     $mensaje .= "Tipo: *SALIDA*\n";
                     $mensaje .= "Hora: *" . date("h:i A", strtotime($hora_actual)) . "*\n";
                     $mensaje .= "Salón: " . $grado_texto;
-                    enviarWhatsApp($telefono, $mensaje);
+                    enviarWhatsApp($conn, $telefono, $mensaje); // PASAMOS $conn
                 }
 
                 echo json_encode([
@@ -106,7 +128,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // ESCENARIO B: EL ALUMNO RECIÉN LLEGA AL COLEGIO (INGRESO)
         // ---------------------------------------------------------
         
-        // REGLAS DE TIEMPO PARA EL INGRESO
+        // --- COMENTADO TEMPORALMENTE POR PRUEBAS ---
+        /*
         if ($hora_actual < $inicio_ingreso) {
             echo json_encode(["status" => "error", "mensaje" => "Es muy temprano. El ingreso inicia a las " . date("h:i A", strtotime($inicio_ingreso))]);
             exit;
@@ -115,6 +138,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(["status" => "error", "mensaje" => "El horario de ingreso ya cerró. Diríjase a la dirección."]);
             exit;
         }
+        */
+        // -------------------------------------------
 
         // Si pasó los filtros de tiempo, vemos si llegó puntual o tarde
         $estado = ($hora_actual <= $limite_puntual) ? 'PUNTUAL' : 'TARDE';
@@ -125,14 +150,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt_ins->bind_param("isss", $id_alumno, $fecha_actual, $hora_actual, $estado);
         
         if ($stmt_ins->execute()) {
-            // ENVÍO DE WHATSAPP INGRESO
+            // ENVÍO DE WHATSAPP INGRESO (Se va a la cola)
             if (!empty($telefono)) {
                 $mensaje = "🏫 *SISTEMA PEQUEÑOS INGENIEROS*\n\n";
                 $mensaje .= "Hola, se registró un movimiento de: *" . $nombre_completo . "*\n";
                 $mensaje .= "Tipo: *" . $estado . "*\n";
                 $mensaje .= "Hora: *" . date("h:i A", strtotime($hora_actual)) . "*\n";
                 $mensaje .= "Salón: " . $grado_texto;
-                enviarWhatsApp($telefono, $mensaje);
+                enviarWhatsApp($conn, $telefono, $mensaje); // PASAMOS $conn
             }
 
             echo json_encode([
@@ -145,6 +170,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(["status" => "error", "mensaje" => "Error DB: " . $conn->error]);
         }
     } else {
-        echo json_encode(["status" => "error", "mensaje" => "Estudiante no encontrado."]);
+        echo json_encode(["status" => "error", "mensaje" => "Estudiante no encontrado"]);
     }
 }

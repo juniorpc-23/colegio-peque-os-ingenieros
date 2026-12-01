@@ -1,222 +1,217 @@
 <?php
 // frontend/admin/reporte_diario.php
+if (session_status() === PHP_SESSION_NONE) { session_start(); }
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+// Solo Administradores o Directores
+if (!isset($_SESSION['rol']) || in_array(strtolower($_SESSION['rol']), ['profesor', 'padre'])) {
+    header("Location: ../../index.php");
+    exit();
 }
 
-// --- GUARDIÁN DE SEGURIDAD ---
-if (!isset($_SESSION['rol']) || !in_array($_SESSION['rol'], ['SuperAdmin', 'Admin', 'Director'])) {
-    header("Location: dashboard.php?error=acceso_denegado");
-    exit(); 
-}
-// -----------------------------
-
-include_once '../../config/auth.php'; // Seguridad por roles
 include '../../config/db.php';
 include '../includes/header_admin.php';
 
-date_default_timezone_set('America/Lima');
-$fecha_hoy = date('Y-m-d');
+// Filtro de fecha (Por defecto hoy)
+$fecha_filtro = isset($_GET['fecha']) ? $_GET['fecha'] : date('Y-m-d');
 
-// --- 1. FILTROS ---
-$fecha_filtro = isset($_GET['fecha']) ? $_GET['fecha'] : $fecha_hoy;
-$estado_filtro = isset($_GET['estado']) ? $_GET['estado'] : ''; // '' = Todos
 
-// --- 2. CONSULTA MAESTRA ACTUALIZADA (¡AQUÍ ESTÁ LA CORRECCIÓN SQL!) ---
-// Cambiamos "a.hora" por "a.hora_llegada" y agregamos "a.hora_salida"
-$sql = "SELECT al.id as id_alumno, al.nombres, al.apellidos, 
-               gs.nivel, gs.grado as num_grado, gs.seccion, 
-               a.id as id_asistencia, a.hora_llegada, a.hora_salida, a.estado, a.observacion
-        FROM alumnos al 
-        INNER JOIN grados_secciones gs ON al.id_grado_seccion = gs.id
-        LEFT JOIN asistencias a ON al.id = a.id_alumno AND a.fecha = '$fecha_filtro' 
-        ORDER BY gs.nivel DESC, gs.grado ASC, gs.seccion ASC, al.apellidos ASC";
+// 1. Calcular Totales del día
+$sql_totales = "SELECT 
+                    COUNT(a.id) as total_alumnos,
+                    SUM(CASE WHEN asis.estado = 'PUNTUAL' THEN 1 ELSE 0 END) as puntuales,
+                    SUM(CASE WHEN asis.estado = 'TARDE' THEN 1 ELSE 0 END) as tardanzas,
+                    SUM(CASE WHEN asis.estado = 'JUSTIFICADO' THEN 1 ELSE 0 END) as justificados,
+                    SUM(CASE WHEN asis.estado = 'FALTA' OR asis.estado IS NULL THEN 1 ELSE 0 END) as faltas
+                FROM alumnos a
+                LEFT JOIN asistencias asis ON a.id = asis.id_alumno AND asis.fecha = '$fecha_filtro'";
+$res_totales = $conn->query($sql_totales);
+$totales = $res_totales->fetch_assoc();
 
-$resultado = $conn->query($sql);
 
-// --- 3. CÁLCULO DE ESTADÍSTICAS EN TIEMPO REAL ---
-$stats = ['TOTAL'=>0, 'ASISTIERON'=>0, 'PENDIENTE'=>0, 'PUNTUAL'=>0, 'TARDE'=>0, 'FALTA'=>0, 'JUSTIFICADO'=>0];
-$datos_alumnos = [];
+// 2. Obtener lista de todos los alumnos y su estado de asistencia ese día
+$sql_lista = "SELECT a.dni, a.nombres, a.apellidos, gs.nivel, gs.grado, gs.seccion,
+                     asis.hora_llegada, asis.hora_salida, asis.estado, asis.observacion
+              FROM alumnos a
+              LEFT JOIN grados_secciones gs ON a.id_grado_seccion = gs.id
+              LEFT JOIN asistencias asis ON a.id = asis.id_alumno AND asis.fecha = '$fecha_filtro'
+              ORDER BY gs.nivel DESC, gs.grado ASC, gs.seccion ASC, a.apellidos ASC";
+$res_lista = $conn->query($sql_lista);
 
-if($resultado) {
-    while($row = $resultado->fetch_assoc()) {
-        $stats['TOTAL']++;
-        
-        // Determinar estado real
-        if (empty($row['estado'])) {
-            $row['estado_real'] = 'PENDIENTE';
-            $stats['PENDIENTE']++;
-        } else {
-            $row['estado_real'] = $row['estado'];
-            $stats['ASISTIERON']++;
-            if(isset($stats[$row['estado']])) {
-                $stats[$row['estado']]++;
-            }
-        }
-        
-        // Aplicar Filtro Visual
-        if ($estado_filtro != '' && $estado_filtro != 'TODOS') {
-            if ($estado_filtro == 'ASISTIERON' && $row['estado_real'] == 'PENDIENTE') continue;
-            if ($estado_filtro == 'PENDIENTE' && $row['estado_real'] != 'PENDIENTE') continue;
-            if ($estado_filtro != 'ASISTIERON' && $estado_filtro != 'PENDIENTE' && $row['estado_real'] != $estado_filtro) continue;
-        }
-        
-        $datos_alumnos[] = $row;
-    }
-}
 ?>
 
-<div class="container pb-5">
+<!-- CSS para DataTables y Botones de Exportación -->
+<link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/dataTables.bootstrap5.min.css">
+<link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.1/css/buttons.bootstrap5.min.css">
+
+<div class="container-fluid pb-5 mt-4 px-lg-5">
     
-    <div class="card shadow-sm border-0 mb-4 mt-3">
-        <div class="card-body">
-            <div class="row align-items-center">
-                <div class="col-md-4">
-                    <h3 class="fw-bold text-dark mb-0">Reporte Diario</h3>
-                    <p class="text-muted mb-0 small">Fecha: <strong><?php echo date("d/m/Y", strtotime($fecha_filtro)); ?></strong></p>
-                </div>
-                
-                <div class="col-md-8">
-                    <form method="GET" class="d-flex gap-2 justify-content-md-end mt-3 mt-md-0">
-                        <input type="date" name="fecha" value="<?php echo $fecha_filtro; ?>" class="form-control form-control-sm" style="width: 130px;" onchange="this.form.submit()">
-                        
-                        <select name="estado" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
-                            <option value="TODOS" <?php if($estado_filtro=='TODOS') echo 'selected'; ?>>Ver Todo</option>
-                            <option value="ASISTIERON" <?php if($estado_filtro=='ASISTIERON') echo 'selected'; ?>>✅ Asistieron</option>
-                            <option value="PENDIENTE" <?php if($estado_filtro=='PENDIENTE') echo 'selected'; ?>>⏳ Pendientes</option>
-                            <option value="PUNTUAL" <?php if($estado_filtro=='PUNTUAL') echo 'selected'; ?>>🟢 Puntuales</option>
-                            <option value="TARDE" <?php if($estado_filtro=='TARDE') echo 'selected'; ?>>⚠️ Tardanzas</option>
-                            <option value="FALTA" <?php if($estado_filtro=='FALTA') echo 'selected'; ?>>❌ Faltas</option>
-                        </select>
-                    </form>
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3">
+        <div>
+            <h3 class="fw-bold text-dark mb-1"><i class="bi bi-file-earmark-bar-graph-fill me-2 text-primary"></i>Reporte Diario de Asistencia</h3>
+            <p class="text-muted small mb-0">Generación de reportes para Dirección y Auxiliares.</p>
+        </div>
+        
+        <form method="GET" action="reporte_diario.php" class="d-flex align-items-center gap-2 bg-white p-2 rounded-3 shadow-sm border">
+            <label class="small fw-bold text-muted ms-2"><i class="bi bi-calendar-event me-1"></i> Fecha:</label>
+            <input type="date" name="fecha" value="<?php echo $fecha_filtro; ?>" class="form-control form-control-sm border-0 bg-light fw-bold text-primary" onchange="this.form.submit()">
+        </form>
+    </div>
+
+    <!-- Tarjetas de Resumen -->
+    <div class="row g-3 mb-4">
+        <div class="col-md-3 col-6">
+            <div class="card border-0 shadow-sm bg-primary text-white h-100 rounded-4">
+                <div class="card-body p-3 d-flex align-items-center">
+                    <div class="bg-white bg-opacity-25 p-3 rounded-circle me-3"><i class="bi bi-people-fill fs-4"></i></div>
+                    <div>
+                        <div class="small opacity-75 fw-bold text-uppercase">Matriculados</div>
+                        <h4 class="mb-0 fw-bold"><?php echo $totales['total_alumnos']; ?></h4>
+                    </div>
                 </div>
             </div>
-            
-            <div class="d-flex flex-wrap gap-2 mt-3 justify-content-center justify-content-md-start">
-                <span class="badge bg-light text-dark border">Total: <?php echo $stats['TOTAL']; ?></span>
-                <span class="badge bg-success">Puntual: <?php echo $stats['PUNTUAL']; ?></span>
-                <span class="badge bg-warning text-dark">Tarde: <?php echo $stats['TARDE']; ?></span>
-                <span class="badge bg-secondary">Pendiente: <?php echo $stats['PENDIENTE']; ?></span>
-                <span class="badge bg-danger">Faltas: <?php echo $stats['FALTA']; ?></span>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card border-0 shadow-sm bg-success text-white h-100 rounded-4">
+                <div class="card-body p-3 d-flex align-items-center">
+                    <div class="bg-white bg-opacity-25 p-3 rounded-circle me-3"><i class="bi bi-check-circle-fill fs-4"></i></div>
+                    <div>
+                        <div class="small opacity-75 fw-bold text-uppercase">Puntuales</div>
+                        <h4 class="mb-0 fw-bold"><?php echo $totales['puntuales']; ?></h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card border-0 shadow-sm bg-warning text-dark h-100 rounded-4">
+                <div class="card-body p-3 d-flex align-items-center">
+                    <div class="bg-white bg-opacity-50 p-3 rounded-circle me-3"><i class="bi bi-clock-history fs-4"></i></div>
+                    <div>
+                        <div class="small fw-bold text-uppercase" style="opacity: 0.8">Tardanzas</div>
+                        <h4 class="mb-0 fw-bold"><?php echo $totales['tardanzas']; ?></h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card border-0 shadow-sm bg-danger text-white h-100 rounded-4">
+                <div class="card-body p-3 d-flex align-items-center">
+                    <div class="bg-white bg-opacity-25 p-3 rounded-circle me-3"><i class="bi bi-x-circle-fill fs-4"></i></div>
+                    <div>
+                        <div class="small opacity-75 fw-bold text-uppercase">Faltas / Ausentes</div>
+                        <h4 class="mb-0 fw-bold"><?php echo $totales['faltas']; ?></h4>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
 
-    <div class="card shadow border-0">
-        <div class="card-body p-0">
+    <!-- Tabla de Reporte Exportable -->
+    <div class="card shadow border-0 rounded-4">
+        <div class="card-body p-4">
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
-                    <thead class="table-light">
+                <table id="tablaReporte" class="table table-hover align-middle table-striped w-100">
+                    <thead class="table-dark">
                         <tr>
-                            <th class="ps-4">Alumno</th>
-                            <th class="text-center">Grado / Nivel</th>
-                            <th class="text-center">Hora Ingreso</th>
-                            <th class="text-center">Hora Salida</th>
+                            <th>DNI</th>
+                            <th>Apellidos y Nombres</th>
+                            <th>Nivel</th>
+                            <th>Grado y Sec.</th>
+                            <th class="text-center">Llegada</th>
+                            <th class="text-center">Salida</th>
                             <th class="text-center">Estado</th>
-                            <th class="text-center">Acción</th>
+                            <th>Observaciones</th>
                         </tr>
                     </thead>
                     <tbody>
-                        <?php if(count($datos_alumnos) > 0): ?>
-                            <?php foreach($datos_alumnos as $row): ?>
-                                <?php 
-                                    $estado = $row['estado_real'];
-                                    $clase_badge = "bg-secondary"; 
-                                    $icono = "bi-hourglass-split";
+                        <?php 
+                        if($res_lista && $res_lista->num_rows > 0): 
+                            while($row = $res_lista->fetch_assoc()):
+                                // Lógica de Estados
+                                $estado = $row['estado'] ? $row['estado'] : 'FALTA';
+                                $badge_class = 'bg-secondary';
+                                if($estado == 'PUNTUAL') $badge_class = 'bg-success';
+                                if($estado == 'TARDE') $badge_class = 'bg-warning text-dark';
+                                if($estado == 'FALTA') $badge_class = 'bg-danger';
+                                if($estado == 'JUSTIFICADO') $badge_class = 'bg-info text-dark';
 
-                                    if($estado == 'PUNTUAL') { $clase_badge = "bg-success"; $icono = "bi-check-circle-fill"; }
-                                    if($estado == 'TARDE')   { $clase_badge = "bg-warning text-dark"; $icono = "bi-exclamation-circle-fill"; }
-                                    if($estado == 'JUSTIFICADO') { $clase_badge = "bg-info text-dark"; $icono = "bi-file-medical-fill"; }
-                                    if($estado == 'FALTA')   { $clase_badge = "bg-danger"; $icono = "bi-x-circle-fill"; }
-
-                                    $ingreso = (!empty($row['hora_llegada'])) ? date("h:i A", strtotime($row['hora_llegada'])) : '<span class="text-muted small">-</span>';
-                                    $salida = (!empty($row['hora_salida'])) ? date("h:i A", strtotime($row['hora_salida'])) : '<span class="text-muted small">-</span>';
-                                ?>
-                                <tr>
-                                    <td class="ps-4">
-                                        <div class="fw-bold text-dark"><?php echo $row['apellidos'] . ", " . $row['nombres']; ?></div>
-                                    </td>
-                                    <td class="text-center">
-                                        <span class="badge bg-light text-dark border" style="font-size: 0.75rem;">
-                                            <?php echo $row['num_grado']."° ".$row['seccion']." - ".$row['nivel']; ?>
-                                        </span>
-                                    </td>
-                                    
-                                    <td class="text-center font-monospace text-success fw-bold"><?php echo $ingreso; ?></td>
-                                    <td class="text-center font-monospace text-danger fw-bold"><?php echo $salida; ?></td>
-                                    
-                                    <td class="text-center">
-                                        <span class="badge <?php echo $clase_badge; ?>">
-                                            <i class="bi <?php echo $icono; ?> me-1"></i> <?php echo $estado; ?>
-                                        </span>
-                                    </td>
-                                    
-                                    <td class="text-center">
-                                        <button class="btn btn-sm btn-outline-secondary border-0" 
-                                                onclick="abrirJustificar('<?php echo $row['id_alumno']; ?>', '<?php echo addslashes($row['nombres'] . ' ' . $row['apellidos']); ?>')">
-                                            <i class="bi bi-pencil-square"></i>
-                                        </button>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr><td colspan="6" class="text-center py-5 text-muted">No se encontraron registros.</td></tr>
-                        <?php endif; ?>
+                                $hora_in = $row['hora_llegada'] ? date("h:i A", strtotime($row['hora_llegada'])) : '--:--';
+                                $hora_out = $row['hora_salida'] ? date("h:i A", strtotime($row['hora_salida'])) : '--:--';
+                        ?>
+                        <tr>
+                            <td class="fw-bold text-muted"><?php echo $row['dni']; ?></td>
+                            <td class="fw-bold text-dark"><?php echo $row['apellidos'] . ', ' . $row['nombres']; ?></td>
+                            <td><?php echo $row['nivel']; ?></td>
+                            <td><?php echo $row['grado'] . '° "' . $row['seccion'] . '"'; ?></td>
+                            <td class="text-center text-success fw-bold"><?php echo $hora_in; ?></td>
+                            <td class="text-center text-danger fw-bold"><?php echo $hora_out; ?></td>
+                            <td class="text-center">
+                                <span class="badge <?php echo $badge_class; ?> px-3 py-2 rounded-pill"><?php echo $estado; ?></span>
+                            </td>
+                            <td class="small text-muted"><?php echo $row['observacion'] ? $row['observacion'] : '-'; ?></td>
+                        </tr>
+                        <?php 
+                            endwhile; 
+                        endif; 
+                        ?>
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
+
 </div>
 
-<div class="modal fade" id="modalJustificar" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header bg-primary text-white">
-                <h5 class="modal-title">Gestionar Asistencia</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-            </div>
-            <form action="../../backend/justificar.php" method="POST">
-                <div class="modal-body">
-                    <input type="hidden" name="id_alumno" id="id_alumno">
-                    <input type="hidden" name="fecha" value="<?php echo $fecha_filtro; ?>">
-                    
-                    <p class="mb-3">Alumno: <strong id="nombre_alumno_modal" class="text-primary"></strong></p>
-                    
-                    <label class="form-label fw-bold text-muted small mb-2">Selecciona Acción:</label>
-                    <div class="d-grid gap-2 mb-4">
-                        <input type="radio" class="btn-check" name="accion" id="opt_justificar" value="JUSTIFICAR">
-                        <label class="btn btn-outline-info text-start" for="opt_justificar">
-                            <i class="bi bi-file-medical-fill me-2"></i>Justificar (Médico/Permiso)
-                        </label>
-                        <input type="radio" class="btn-check" name="accion" id="opt_falta" value="FALTA">
-                        <label class="btn btn-outline-danger text-start" for="opt_falta">
-                            <i class="bi bi-x-circle-fill me-2"></i>Registrar FALTA
-                        </label>
-                        <input type="radio" class="btn-check" name="accion" id="opt_borrar" value="BORRAR">
-                        <label class="btn btn-outline-secondary text-start" for="opt_borrar">
-                            <i class="bi bi-arrow-counterclockwise me-2"></i>Restablecer a "Pendiente"
-                        </label>
-                    </div>
-                </div>
-                <div class="modal-footer bg-light">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-primary fw-bold">Guardar Cambios</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<!-- Scripts necesarios para DataTables y Exportación a PDF/Excel -->
+<script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.6/js/dataTables.bootstrap5.min.js"></script>
+<script src="https://cdn.datatables.net/buttons/2.4.1/js/dataTables.buttons.min.js"></script>
+<script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.bootstrap5.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.1.53/pdfmake.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.1.53/vfs_fonts.js"></script>
+<script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.html5.min.js"></script>
+<script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.print.min.js"></script>
 
 <script>
-    function abrirJustificar(id, nombre) {
-        document.getElementById('id_alumno').value = id;
-        document.getElementById('nombre_alumno_modal').innerText = nombre;
-        new bootstrap.Modal(document.getElementById('modalJustificar')).show();
-    }
+$(document).ready(function() {
+    $('#tablaReporte').DataTable({
+        language: {
+            url: '//cdn.datatables.net/plug-ins/1.13.6/i18n/es-ES.json',
+        },
+        dom: '<"row mb-3"<"col-md-6"B><"col-md-6"f>>rt<"row"<"col-md-6"i><"col-md-6"p>>',
+        buttons: [
+            {
+                extend: 'excelHtml5',
+                text: '<i class="bi bi-file-earmark-excel-fill me-1"></i> Excel',
+                className: 'btn btn-success btn-sm fw-bold',
+                title: 'Reporte_Asistencia_Pequeños_Ingenieros_<?php echo $fecha_filtro; ?>'
+            },
+            {
+                extend: 'pdfHtml5',
+                text: '<i class="bi bi-file-earmark-pdf-fill me-1"></i> PDF',
+                className: 'btn btn-danger btn-sm fw-bold',
+                title: 'Reporte de Asistencia - <?php echo $fecha_filtro; ?>',
+                orientation: 'landscape',
+                pageSize: 'A4',
+                customize: function (doc) {
+                    doc.styles.title.fontSize = 14;
+                    doc.styles.title.alignment = 'left';
+                    doc.content[1].table.widths = ['auto','*','auto','auto','auto','auto','auto','*'];
+                }
+            },
+            {
+                extend: 'print',
+                text: '<i class="bi bi-printer-fill me-1"></i> Imprimir',
+                className: 'btn btn-secondary btn-sm fw-bold',
+                title: 'Reporte de Asistencia Diario - <?php echo $fecha_filtro; ?>'
+            }
+        ],
+        pageLength: 25,
+        ordering: true,
+        order: [[ 2, 'desc' ], [ 3, 'asc' ], [ 1, 'asc' ]] // Ordena por Nivel, luego Grado, luego Apellidos
+    });
+});
 </script>
-</body>
-</html>
+
+<?php include '../includes/footer_admin.php'; ?>

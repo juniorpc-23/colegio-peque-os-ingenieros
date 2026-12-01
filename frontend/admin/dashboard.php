@@ -31,6 +31,20 @@ $tot_puntuales = $asistencia_hoy['PUNTUAL'];
 
 // --- 3. ÚLTIMAS NOTICIAS ---
 $res_noticias = $conn->query("SELECT * FROM noticias ORDER BY fecha_creacion DESC LIMIT 5");
+
+// --- 4. MÉTRICAS DE WHATSAPP (ASISTENCIA HOY) ---
+$sql_wsp = "SELECT estado, COUNT(*) as total FROM cola_whatsapp WHERE (mensaje LIKE '%PUNTUAL%' OR mensaje LIKE '%TARDE%' OR mensaje LIKE '%SALIDA%') AND DATE(fecha_creacion) = '$fecha_hoy' GROUP BY estado";
+$res_wsp = $conn->query($sql_wsp);
+$wsp_asistencia = ['PENDIENTE' => 0, 'PROCESANDO' => 0, 'ENVIADO' => 0, 'ERROR' => 0];
+
+if($res_wsp) {
+    while($row = $res_wsp->fetch_assoc()) {
+        $wsp_asistencia[$row['estado']] = $row['total'];
+    }
+}
+$wsp_pendientes = $wsp_asistencia['PENDIENTE'] + $wsp_asistencia['PROCESANDO'];
+$wsp_enviados = $wsp_asistencia['ENVIADO'];
+$wsp_errores = $wsp_asistencia['ERROR'];
 ?>
 
 <div class="container mt-4 pb-5">
@@ -120,6 +134,33 @@ $res_noticias = $conn->query("SELECT * FROM noticias ORDER BY fecha_creacion DES
                         <h2 class="fw-bold text-dark mb-0"><?php echo $tot_puntuales; ?></h2>
                     </div>
                     <div class="bg-warning bg-opacity-10 p-3 rounded-circle text-warning"><i class="bi bi-door-open-fill fs-2"></i></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card border-0 shadow-sm border-start border-success border-4">
+                <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-md-center">
+                    <div class="mb-3 mb-md-0">
+                        <h6 class="fw-bold text-dark mb-1"><i class="bi bi-whatsapp text-success me-2"></i>Monitor de WhatsApp (Asistencia de Hoy)</h6>
+                        <small class="text-muted">Estado de los mensajes generados por el escáner NFC en la puerta principal.</small>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2 align-items-center">
+                        <div class="badge bg-warning bg-opacity-10 text-warning border border-warning rounded-pill px-3 py-2">
+                            <i class="bi bi-hourglass-split me-1"></i> Pendientes: <span class="fw-bold fs-6 ms-1"><?php echo $wsp_pendientes; ?></span>
+                        </div>
+                        <div class="badge bg-success bg-opacity-10 text-success border border-success rounded-pill px-3 py-2">
+                            <i class="bi bi-check-all me-1"></i> Entregados: <span class="fw-bold fs-6 ms-1"><?php echo $wsp_enviados; ?></span>
+                        </div>
+                        <div class="badge bg-danger bg-opacity-10 text-danger border border-danger rounded-pill px-3 py-2">
+                            <i class="bi bi-x-circle me-1"></i> Errores: <span class="fw-bold fs-6 ms-1"><?php echo $wsp_errores; ?></span>
+                        </div>
+                        <button class="btn btn-sm btn-outline-success rounded-pill ms-md-2 fw-bold" onclick="abrirReporteAsistencia()">
+                            <i class="bi bi-list-check me-1"></i> Ver Lista Completa
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -230,6 +271,38 @@ $res_noticias = $conn->query("SELECT * FROM noticias ORDER BY fecha_creacion DES
     </div>
 </div>
 
+<!-- Modal Reporte Asistencia WhatsApp (MEJORADO A TABLA) -->
+<div class="modal fade" id="modalRepAsistencia" tabindex="-1">
+    <!-- Usamos modal-lg para que la tabla quepa bien -->
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title fw-bold"><i class="bi bi-list-check me-2"></i>Control Diario de Notificaciones WSP</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body bg-light p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 bg-white">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-4">Estudiante</th>
+                                <th class="text-center" style="width: 25%;"><i class="bi bi-box-arrow-in-right text-success me-1"></i> WSP Ingreso</th>
+                                <th class="text-center" style="width: 25%;"><i class="bi bi-box-arrow-left text-primary me-1"></i> WSP Salida</th>
+                            </tr>
+                        </thead>
+                        <tbody id="listaAsistenciaWsp">
+                            <tr><td colspan="3" class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm"></div> Cargando nómina...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
@@ -240,8 +313,46 @@ $res_noticias = $conn->query("SELECT * FROM noticias ORDER BY fecha_creacion DES
         }
     }
 
+    const modalAsistWsp = new bootstrap.Modal(document.getElementById('modalRepAsistencia'));
+    
+    // Función que transforma el estado en un ícono visual (Check verde o vacío)
+    function obtenerIconoEstado(estado) {
+        if (!estado) return '<span class="text-muted opacity-25">-</span>'; // En blanco si no hay registro
+        if (estado === 'ENVIADO') return '<i class="bi bi-check-circle-fill text-success fs-5"></i>';
+        if (estado === 'PENDIENTE' || estado === 'PROCESANDO') return '<i class="bi bi-clock-fill text-warning fs-5"></i>';
+        return '<i class="bi bi-x-circle-fill text-danger fs-5"></i>';
+    }
+
+    function abrirReporteAsistencia() {
+        modalAsistWsp.show();
+        fetch('../../backend/reporte_wsp_asistencia.php')
+        .then(res => res.json())
+        .then(data => {
+            let html = '';
+            data.forEach(e => {
+                let iconIngreso = obtenerIconoEstado(e.ingreso_wsp);
+                let iconSalida = obtenerIconoEstado(e.salida_wsp);
+                
+                html += `<tr>
+                            <td class="ps-4">
+                                <div class="d-flex align-items-center">
+                                    <img src="../../assets/fotos_alumnos/${e.foto}" onerror="this.src='../../assets/fotos_alumnos/default.jpg'" class="rounded-circle me-3 border" style="width:35px; height:35px; object-fit:cover;">
+                                    <div>
+                                        <div class="fw-bold text-dark small">${e.nombres} ${e.apellidos}</div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="text-center">${iconIngreso}</td>
+                            <td class="text-center">${iconSalida}</td>
+                        </tr>`;
+            });
+            document.getElementById('listaAsistenciaWsp').innerHTML = html;
+        }).catch(err => {
+            document.getElementById('listaAsistenciaWsp').innerHTML = '<tr><td colspan="3" class="text-danger text-center py-4">Error al cargar datos.</td></tr>';
+        });
+    }
+
     <?php if($hubo_asistencia_hoy): ?>
-    // Generar el gráfico de Chart.js
     const ctx = document.getElementById('graficoAsistencia').getContext('2d');
     new Chart(ctx, {
         type: 'doughnut',

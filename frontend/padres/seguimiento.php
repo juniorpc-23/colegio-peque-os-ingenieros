@@ -5,7 +5,7 @@ include '../../config/db.php';
 if (!isset($_GET['dni']) || empty($_GET['dni'])) { header("Location: index.php"); exit; }
 $dni = $conn->real_escape_string($_GET['dni']);
 
-// 1. DATOS DEL ALUMNO (AQUÍ ESTÁ LA MAGIA DEL JOIN PARA TRAER EL NOMBRE DEL SALÓN)
+// 1. DATOS DEL ALUMNO
 $sql_alumno = "SELECT a.*, gs.nivel, gs.grado, gs.seccion 
                FROM alumnos a 
                LEFT JOIN grados_secciones gs ON a.id_grado_seccion = gs.id 
@@ -17,7 +17,7 @@ $alumno = $res_alumno->fetch_assoc();
 $id_alumno = $alumno['id'];
 $foto = !empty($alumno['foto']) ? $alumno['foto'] : 'default.jpg';
 
-// ARMAMOS EL NOMBRE DEL SALÓN (CORRECCIÓN SEGURA PARA EVITAR EL WARNING)
+// ARMAMOS EL NOMBRE DEL SALÓN
 $nivel = isset($alumno['nivel']) ? $alumno['nivel'] : '';
 $grado = isset($alumno['grado']) ? $alumno['grado'] : '';
 $seccion = isset($alumno['seccion']) ? $alumno['seccion'] : '';
@@ -42,11 +42,11 @@ while($row = $res_stats->fetch_assoc()) {
 $sql_noticias = "SELECT * FROM noticias ORDER BY fecha_creacion DESC LIMIT 10";
 $res_noticias = $conn->query($sql_noticias);
 
-// 4. HISTORIAL RECIENTE EN PUERTA (Últimos 10 días)
+// 4. HISTORIAL RECIENTE EN PUERTA
 $sql_historial = "SELECT * FROM asistencias WHERE id_alumno = '$id_alumno' ORDER BY fecha DESC LIMIT 10";
 $res_historial = $conn->query($sql_historial);
 
-// 5. NUEVO: HISTORIAL RECIENTE EN AULA (Módulo del Profesor)
+// 5. HISTORIAL RECIENTE EN AULA (Módulo del Profesor)
 $sql_aula = "SELECT ac.fecha, ac.estado, c.nombre_curso 
              FROM asistencia_cursos ac
              JOIN cursos c ON ac.id_curso = c.id
@@ -54,6 +54,29 @@ $sql_aula = "SELECT ac.fecha, ac.estado, c.nombre_curso
              ORDER BY ac.fecha DESC, c.nombre_curso ASC
              LIMIT 10";
 $res_aula = $conn->query($sql_aula);
+
+// 6. NUEVO: OBTENER CALIFICACIONES (Libreta de Notas)
+$sql_notas = "SELECT c.nombre_curso, 
+                     MAX(CASE WHEN cal.bimestre = 1 THEN cal.nota END) AS b1,
+                     MAX(CASE WHEN cal.bimestre = 2 THEN cal.nota END) AS b2,
+                     MAX(CASE WHEN cal.bimestre = 3 THEN cal.nota END) AS b3,
+                     MAX(CASE WHEN cal.bimestre = 4 THEN cal.nota END) AS b4
+              FROM cursos c
+              LEFT JOIN calificaciones cal ON c.id = cal.id_curso AND cal.id_alumno = $id_alumno
+              WHERE c.id_grado_seccion = " . intval($alumno['id_grado_seccion']) . "
+              GROUP BY c.id, c.nombre_curso
+              ORDER BY c.nombre_curso ASC";
+$res_notas = $conn->query($sql_notas);
+
+// Función auxiliar para convertir nota a escala literal y color (Minedu)
+function escalarNota($nota) {
+    if ($nota === null) return ['letra' => '-', 'color' => 'secondary'];
+    if ($nota >= 18) return ['letra' => 'AD', 'color' => 'primary'];
+    if ($nota >= 14) return ['letra' => 'A', 'color' => 'success'];
+    if ($nota >= 11) return ['letra' => 'B', 'color' => 'warning'];
+    return ['letra' => 'C', 'color' => 'danger'];
+}
+
 ?>
 
 <!DOCTYPE html>
@@ -68,7 +91,6 @@ $res_aula = $conn->query($sql_aula);
     <style>
         body { background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
         
-        /* HEADER CON DEGRADADO Y LOGO */
         .hero-header {
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             color: white;
@@ -79,7 +101,6 @@ $res_aula = $conn->query($sql_aula);
             box-shadow: 0 4px 15px rgba(118, 75, 162, 0.3);
         }
         
-        /* TARJETA DE PERFIL */
         .profile-card {
             background: white;
             border-radius: 20px;
@@ -98,7 +119,6 @@ $res_aula = $conn->query($sql_aula);
             margin-bottom: 15px;
         }
 
-        /* TARJETAS GENÉRICAS */
         .card-content {
             border: 0; border-radius: 15px;
             box-shadow: 0 5px 15px rgba(0,0,0,0.05);
@@ -112,23 +132,15 @@ $res_aula = $conn->query($sql_aula);
             text-transform: uppercase; font-size: 0.85rem; letter-spacing: 0.5px;
         }
 
-        /* ESTILO LISTA DE ASISTENCIA */
-        .asistencia-item {
-            transition: background 0.2s;
-            border-bottom: 1px solid #f0f0f0;
-        }
+        .asistencia-item { transition: background 0.2s; border-bottom: 1px solid #f0f0f0; }
         .asistencia-item:last-child { border-bottom: 0; }
         .asistencia-item:hover { background-color: #fcfcfc; }
         
-        .time-box {
-            font-size: 0.85rem; font-weight: 600;
-            display: flex; align-items: center;
-        }
+        .time-box { font-size: 0.85rem; font-weight: 600; display: flex; align-items: center; }
         .time-entry { color: #198754; } 
         .time-exit { color: #dc3545; }  
         .time-pending { color: #aaa; font-style: italic; }
 
-        /* NOTICIAS */
         .news-item {
             border-left: 4px solid #0d6efd; background: #fff;
             padding: 15px; margin-bottom: 15px; border-radius: 8px;
@@ -138,7 +150,6 @@ $res_aula = $conn->query($sql_aula);
         .type-alerta { border-left-color: #dc3545; }
         .type-evento { border-left-color: #ffc107; }
         
-        /* LOGO HEADER */
         .logo-header {
             height: 60px; width: auto; 
             background: rgba(255,255,255,0.95); 
@@ -146,6 +157,11 @@ $res_aula = $conn->query($sql_aula);
             border-radius: 30px; 
             box-shadow: 0 4px 10px rgba(0,0,0,0.1);
         }
+
+        /* Estilos Tabla Notas */
+        .table-notas th { font-size: 0.8rem; text-transform: uppercase; color: #6c757d; }
+        .table-notas td { font-size: 0.95rem; font-weight: 600; vertical-align: middle; }
+        .nota-badge { min-width: 35px; display: inline-block; text-align: center; }
     </style>
 </head>
 <body>
@@ -213,6 +229,7 @@ $res_aula = $conn->query($sql_aula);
         <div class="col-lg-8 mt-lg-5 pt-3">
             
             <div class="row">
+                <!-- AVISOS -->
                 <div class="col-md-12 mb-4">
                     <h5 class="fw-bold text-secondary mb-3"><i class="bi bi-bell-fill me-2"></i>Avisos del Colegio</h5>
                     <div class="row g-3">
@@ -247,6 +264,127 @@ $res_aula = $conn->query($sql_aula);
                     </div>
                 </div>
 
+                <!-- SECCIÓN DE CALIFICACIONES (NUEVA) -->
+                <div class="col-md-12 mb-4">
+                    <div class="card card-content border-top border-primary border-4 shadow-sm">
+                        <div class="card-header-custom d-flex justify-content-between align-items-center">
+                            <span><i class="bi bi-award-fill me-2 text-primary"></i>Libreta de Calificaciones</span>
+                            <span class="badge bg-light text-dark border"><i class="bi bi-calendar3 me-1"></i> Año Escolar <?php echo date('Y'); ?></span>
+                        </div>
+                        <div class="card-body p-0">
+                            <?php if($res_notas && $res_notas->num_rows > 0): ?>
+                                <div class="table-responsive">
+                                    <table class="table table-hover table-notas align-middle mb-0 text-center">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th class="text-start ps-4">Curso / Materia</th>
+                                                <th>I Bim</th>
+                                                <th>II Bim</th>
+                                                <th>III Bim</th>
+                                                <th>IV Bim</th>
+                                                <th class="bg-light">Promedio</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php 
+                                            while($nota = $res_notas->fetch_assoc()): 
+                                                // Calcular promedio si hay notas
+                                                $suma = 0; $cont = 0;
+                                                for($i=1; $i<=4; $i++) {
+                                                    if ($nota['b'.$i] !== null) { $suma += $nota['b'.$i]; $cont++; }
+                                                }
+                                                $promedio = ($cont > 0) ? round($suma / $cont, 0) : null;
+                                                $escala_promedio = escalarNota($promedio);
+                                            ?>
+                                                <tr>
+                                                    <td class="text-start ps-4 fw-bold text-dark"><?php echo $nota['nombre_curso']; ?></td>
+                                                    
+                                                    <!-- Bimestres -->
+                                                    <?php for($i=1; $i<=4; $i++): 
+                                                        $n = $nota['b'.$i];
+                                                        $escala = escalarNota($n);
+                                                    ?>
+                                                        <td>
+                                                            <span class="badge bg-<?php echo $escala['color']; ?> bg-opacity-10 text-<?php echo $escala['color']; ?> nota-badge border border-<?php echo $escala['color']; ?>-subtle" title="Nota numérica: <?php echo ($n !== null) ? $n : 'Sin nota'; ?>">
+                                                                <?php echo $escala['letra']; ?>
+                                                            </span>
+                                                        </td>
+                                                    <?php endfor; ?>
+                                                    
+                                                    <!-- Promedio Final -->
+                                                    <td class="bg-light border-start">
+                                                        <span class="badge bg-<?php echo $escala_promedio['color']; ?> fw-bold fs-6 nota-badge shadow-sm">
+                                                            <?php echo $escala_promedio['letra']; ?>
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            <?php endwhile; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div class="p-3 bg-light border-top small text-muted text-center">
+                                    <strong>Escala Literal:</strong> 
+                                    <span class="badge bg-primary ms-1">AD</span> = Logro Destacado (18-20) | 
+                                    <span class="badge bg-success ms-1">A</span> = Logro Esperado (14-17) | 
+                                    <span class="badge bg-warning text-dark ms-1">B</span> = En Proceso (11-13) | 
+                                    <span class="badge bg-danger ms-1">C</span> = En Inicio (0-10)
+                                </div>
+                            <?php else: ?>
+                                <div class="text-center py-5 text-muted">
+                                    <i class="bi bi-file-earmark-x fs-1 d-block mb-2 opacity-50"></i>
+                                    Aún no hay materias o calificaciones registradas.
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- HISTORIAL ASISTENCIA AULA -->
+                <div class="col-md-12 mb-2">
+                    <div class="card card-content border-top border-info border-4">
+                        <div class="card-header-custom d-flex justify-content-between align-items-center">
+                            <span><i class="bi bi-journal-check me-2 text-info"></i>Asistencia en Aula (Por Materia)</span>
+                            <small class="text-muted fw-normal text-lowercase">últimas clases</small>
+                        </div>
+                        <div class="card-body p-0">
+                            <?php if($res_aula && $res_aula->num_rows > 0): ?>
+                                <div class="table-responsive">
+                                    <table class="table table-hover align-middle mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th class="ps-4">Fecha</th>
+                                                <th>Materia</th>
+                                                <th class="text-center">Reporte del Profesor</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php while($aula = $res_aula->fetch_assoc()): ?>
+                                                <?php 
+                                                    $fecha_aula = date("d/m/Y", strtotime($aula['fecha']));
+                                                    $badge_aula = "<span class='badge bg-secondary'>Desconocido</span>";
+                                                    
+                                                    if($aula['estado'] == 'Asistió') $badge_aula = "<span class='badge bg-success'><i class='bi bi-check-circle me-1'></i>Asistió</span>";
+                                                    if($aula['estado'] == 'Tardanza') $badge_aula = "<span class='badge bg-warning text-dark'><i class='bi bi-clock-history me-1'></i>Tardanza</span>";
+                                                    if($aula['estado'] == 'Falta') $badge_aula = "<span class='badge bg-danger'><i class='bi bi-x-circle me-1'></i>Falta</span>";
+                                                    if($aula['estado'] == 'Justificado') $badge_aula = "<span class='badge bg-info text-dark'><i class='bi bi-file-medical me-1'></i>Justificado</span>";
+                                                ?>
+                                                <tr>
+                                                    <td class="ps-4 text-muted small fw-bold"><i class="bi bi-calendar-event me-1"></i><?php echo $fecha_aula; ?></td>
+                                                    <td class="fw-bold text-primary"><?php echo $aula['nombre_curso']; ?></td>
+                                                    <td class="text-center"><?php echo $badge_aula; ?></td>
+                                                </tr>
+                                            <?php endwhile; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            <?php else: ?>
+                                <div class="text-center py-4 text-muted small">Los profesores aún no han registrado asistencias por materia.</div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- HISTORIAL ASISTENCIA PUERTA -->
                 <div class="col-md-12">
                     <div class="card card-content border-top border-success border-4">
                         <div class="card-header-custom d-flex justify-content-between align-items-center">
@@ -295,50 +433,6 @@ $res_aula = $conn->query($sql_aula);
                                 <?php endwhile; ?>
                             <?php else: ?>
                                 <div class="text-center py-4 text-muted small">No hay registros de asistencia en puerta recientes.</div>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-md-12 mt-2">
-                    <div class="card card-content border-top border-info border-4">
-                        <div class="card-header-custom d-flex justify-content-between align-items-center">
-                            <span><i class="bi bi-journal-check me-2 text-info"></i>Asistencia en Aula (Por Materia)</span>
-                            <small class="text-muted fw-normal text-lowercase">últimas clases</small>
-                        </div>
-                        <div class="card-body p-0">
-                            <?php if($res_aula && $res_aula->num_rows > 0): ?>
-                                <div class="table-responsive">
-                                    <table class="table table-hover align-middle mb-0">
-                                        <thead class="table-light">
-                                            <tr>
-                                                <th class="ps-4">Fecha</th>
-                                                <th>Materia</th>
-                                                <th class="text-center">Reporte del Profesor</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            <?php while($aula = $res_aula->fetch_assoc()): ?>
-                                                <?php 
-                                                    $fecha_aula = date("d/m/Y", strtotime($aula['fecha']));
-                                                    $badge_aula = "<span class='badge bg-secondary'>Desconocido</span>";
-                                                    
-                                                    if($aula['estado'] == 'Asistió') $badge_aula = "<span class='badge bg-success'><i class='bi bi-check-circle me-1'></i>Asistió</span>";
-                                                    if($aula['estado'] == 'Tardanza') $badge_aula = "<span class='badge bg-warning text-dark'><i class='bi bi-clock-history me-1'></i>Tardanza</span>";
-                                                    if($aula['estado'] == 'Falta') $badge_aula = "<span class='badge bg-danger'><i class='bi bi-x-circle me-1'></i>Falta</span>";
-                                                    if($aula['estado'] == 'Justificado') $badge_aula = "<span class='badge bg-info text-dark'><i class='bi bi-file-medical me-1'></i>Justificado</span>";
-                                                ?>
-                                                <tr>
-                                                    <td class="ps-4 text-muted small fw-bold"><i class="bi bi-calendar-event me-1"></i><?php echo $fecha_aula; ?></td>
-                                                    <td class="fw-bold text-primary"><?php echo $aula['nombre_curso']; ?></td>
-                                                    <td class="text-center"><?php echo $badge_aula; ?></td>
-                                                </tr>
-                                            <?php endwhile; ?>
-                                        </tbody>
-                                    </table>
-                                </div>
-                            <?php else: ?>
-                                <div class="text-center py-4 text-muted small">Los profesores aún no han registrado asistencias por materia.</div>
                             <?php endif; ?>
                         </div>
                     </div>

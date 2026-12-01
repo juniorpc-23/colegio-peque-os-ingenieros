@@ -4,8 +4,8 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-// CORRECCIÓN: 'Profesor' con mayúscula
-if (!isset($_SESSION['rol']) || $_SESSION['rol'] !== 'Profesor') {
+// CORRECCIÓN SEGUROS: Convertimos a minúscula para evitar problemas en BD
+if (!isset($_SESSION['rol']) || strtolower($_SESSION['rol']) !== 'profesor') {
     header("Location: ../../index.php");
     exit();
 }
@@ -142,5 +142,4 @@ $ya_tomo_lista = ($conn->query($sql_check)->num_rows > 0);
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-</body>
-</html>
+<?php include '../includes/footer_admin.php'; ?>

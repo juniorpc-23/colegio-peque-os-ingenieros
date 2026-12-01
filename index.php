@@ -5,9 +5,10 @@ session_start();
 // --- ENRUTAMIENTO INTELIGENTE ---
 // Si ya está logueado, lo enviamos a su panel correspondiente según su rol
 if (isset($_SESSION['usuario_id'])) {
-    if ($_SESSION['rol'] == 'Auxiliar') {
+    $rol = strtolower($_SESSION['rol']); // Convertimos a minúsculas para comparar seguro
+    if ($rol == 'auxiliar') {
         header("Location: frontend/asistencia/escanear.php");
-    } else if ($_SESSION['rol'] == 'Profesor') { // <--- CORRECCIÓN A MAYÚSCULA
+    } else if ($rol == 'profesor') { 
         header("Location: frontend/profesor/mis_cursos.php");
     } else {
         header("Location: frontend/admin/dashboard.php");

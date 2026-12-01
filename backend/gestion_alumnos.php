@@ -12,8 +12,9 @@ if ($accion == 'GUARDAR') {
     $dni = trim($_POST['dni']);
     $telefono = isset($_POST['telefono_apoderado']) ? $conn->real_escape_string($_POST['telefono_apoderado']) : ''; 
     $codigo = trim($_POST['codigo_barra']);
+    $codigo_nfc = isset($_POST['codigo_nfc']) ? trim($_POST['codigo_nfc']) : '';
     
-    // --- ESTO ES LO NUEVO: Recibimos los 3 datos separados ---
+    // Recibimos los 3 datos separados del salón
     $nivel = $_POST['nivel'];
     $grado = $_POST['grado'];
     $seccion = $_POST['seccion'];
@@ -26,19 +27,19 @@ if ($accion == 'GUARDAR') {
     $res_salon = $stmt_salon->get_result();
 
     if ($row_salon = $res_salon->fetch_assoc()) {
-        $id_grado_seccion = $row_salon['id']; // ¡Encontramos el ID!
+        $id_grado_seccion = $row_salon['id']; 
     } else {
-        // Si el administrador eligió un salón que no existe en la tabla grados_secciones
         echo json_encode(['status' => 'error', 'msg' => 'La combinación de Nivel, Grado y Sección no existe en el colegio.']);
         exit;
     }
 
-    // Validar duplicados
-    $sql_check = "SELECT id FROM alumnos WHERE (codigo_barra = '$codigo' OR dni = '$dni') AND id != '$id'";
+    // Validar duplicados de DNI, Código de Barras o NFC
+    $condicion_nfc = !empty($codigo_nfc) ? "OR codigo_nfc = '$codigo_nfc'" : "";
+    $sql_check = "SELECT id FROM alumnos WHERE (codigo_barra = '$codigo' OR dni = '$dni' $condicion_nfc) AND id != '$id'";
     $check = $conn->query($sql_check);
     
     if ($check->num_rows > 0) {
-        echo json_encode(['status' => 'error', 'msg' => '¡El DNI o Código de Barras ya existen!']);
+        echo json_encode(['status' => 'error', 'msg' => '¡El DNI, Código de Barras o el Chip NFC ya están asignados a otro alumno!']);
         exit;
     }
 
@@ -59,13 +60,13 @@ if ($accion == 'GUARDAR') {
         }
     }
 
-    // GUARDAR EN BD
+    // GUARDAR EN BD (Incluyendo codigo_nfc)
     if (empty($id)) {
         // Nuevo Alumno
         if(empty($campo_foto_sql)) $campo_foto_sql = ""; 
-        $sql = "INSERT INTO alumnos (nombres, apellidos, dni, telefono_apoderado, id_grado_seccion, codigo_barra, foto) 
-                VALUES ('$nombres', '$apellidos', '$dni', '$telefono', $id_grado_seccion, '$codigo', '$nombre_foto')";
-        $msg_ok = "Alumno matriculado correctamente.";
+        $sql = "INSERT INTO alumnos (nombres, apellidos, dni, telefono_apoderado, id_grado_seccion, codigo_barra, codigo_nfc, foto) 
+                VALUES ('$nombres', '$apellidos', '$dni', '$telefono', $id_grado_seccion, '$codigo', '$codigo_nfc', '$nombre_foto')";
+        $msg_ok = "Alumno matriculado correctamente con su respectivo NFC.";
     } else {
         // Editar Alumno
         $sql = "UPDATE alumnos SET 
@@ -74,10 +75,11 @@ if ($accion == 'GUARDAR') {
                 dni='$dni', 
                 telefono_apoderado='$telefono',
                 id_grado_seccion=$id_grado_seccion, 
-                codigo_barra='$codigo' 
+                codigo_barra='$codigo',
+                codigo_nfc='$codigo_nfc'
                 $campo_foto_sql 
                 WHERE id='$id'";
-        $msg_ok = "Datos actualizados correctamente.";
+        $msg_ok = "Datos y credenciales NFC actualizados correctamente.";
     }
 
     if ($conn->query($sql) === TRUE) {

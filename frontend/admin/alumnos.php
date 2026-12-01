@@ -62,7 +62,7 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
     .search-icon { position: absolute; left: 15px; top: 10px; color: #aaa; }
 </style>
 
-<div class="container mt-4">
+<div class="container mt-4 pb-5">
     <div class="row align-items-center mb-4">
         <div class="col-md-6">
             <h3 class="fw-bold text-dark mb-1">Gestión de Estudiantes</h3>
@@ -83,7 +83,7 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
             <div class="row g-2">
                 <div class="col-md-8 position-relative">
                     <i class="bi bi-search search-icon"></i>
-                    <input type="text" id="buscador" class="form-control search-box" placeholder="Buscar por nombre, DNI o código de barras...">
+                    <input type="text" id="buscador" class="form-control search-box" placeholder="Buscar por nombre, DNI, código de barras o NFC...">
                 </div>
                 <div class="col-md-4">
                     <select class="form-select border-radius-20" id="filtroNivel">
@@ -117,7 +117,7 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
                                 Salón <?php echo obtenerIcono('grado', $orden, $dir, 'numeric'); ?>
                             </a>
                         </th>
-                        <th class="text-center">Código Barra</th>
+                        <th class="text-center">Credenciales (Barras / NFC)</th>
                         <th class="text-center">Acciones</th>
                     </tr>
                 </thead>
@@ -142,14 +142,15 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
                                     <small class="fw-bold"><?php echo $row['num_grado'] . "° " . $row['seccion']; ?></small>
                                 </td>
                                 <td class="text-center">
-                                    <code class="text-primary fw-bold"><?php echo $row['codigo_barra']; ?></code>
+                                    <div><small class="text-muted">Barras:</small> <code class="text-primary fw-bold"><?php echo $row['codigo_barra']; ?></code></div>
+                                    <div><small class="text-muted">NFC:</small> <code class="text-success fw-bold"><?php echo !empty($row['codigo_nfc']) ? $row['codigo_nfc'] : 'Sin asignar'; ?></code></div>
                                 </td>
                                 <td class="text-center">
                                     <div class="btn-group">
                                         <a href="../../backend/generar_carnet.php?id=<?php echo $row['id']; ?>" target="_blank" class="btn btn-sm btn-outline-secondary" title="Imprimir Carnet">
                                             <i class="bi bi-card-heading"></i>
                                         </a>
-                                        <button class="btn btn-sm btn-outline-primary" onclick="editar('<?php echo $row['id']; ?>', '<?php echo addslashes($row['nombres']); ?>', '<?php echo addslashes($row['apellidos']); ?>', '<?php echo $row['dni']; ?>', '<?php echo $row['telefono_apoderado']; ?>', '<?php echo $row['nivel']; ?>', '<?php echo $row['num_grado']; ?>', '<?php echo $row['seccion']; ?>', '<?php echo $row['codigo_barra']; ?>')">
+                                        <button class="btn btn-sm btn-outline-primary" onclick="editar('<?php echo $row['id']; ?>', '<?php echo addslashes($row['nombres']); ?>', '<?php echo addslashes($row['apellidos']); ?>', '<?php echo $row['dni']; ?>', '<?php echo $row['telefono_apoderado']; ?>', '<?php echo $row['nivel']; ?>', '<?php echo $row['num_grado']; ?>', '<?php echo $row['seccion']; ?>', '<?php echo $row['codigo_barra']; ?>', '<?php echo $row['codigo_nfc']; ?>')">
                                             <i class="bi bi-pencil"></i>
                                         </button>
                                         <button class="btn btn-sm btn-outline-danger" onclick="eliminar('<?php echo $row['id']; ?>')">
@@ -168,6 +169,7 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
     </div>
 </div>
 
+<!-- MODAL MATRICULAR / EDITAR ALUMNO -->
 <div class="modal fade" id="modalAlumno" tabindex="-1">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
@@ -203,6 +205,22 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
                         <div class="col-md-4 mb-3">
                             <label class="form-label fw-bold small text-primary">Código de Barras</label>
                             <input type="text" name="codigo_barra" id="codigo_barra" class="form-control border-primary" required>
+                        </div>
+                    </div>
+
+                    <!-- CAMPO INTELIGENTE NFC CON LECTOR MÓVIL -->
+                    <div class="row bg-light p-3 rounded mb-3 border">
+                        <div class="col-md-8 mb-2 mb-md-0">
+                            <label class="form-label fw-bold small text-success"><i class="bi bi-broadcast me-1"></i> Código Chip NFC (Llavero / Tarjeta)</label>
+                            <input type="text" name="codigo_nfc" id="codigo_nfc" class="form-control border-success" placeholder="Ej: 5A:86:D3:CD:12:41:89">
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end">
+                            <button type="button" class="btn btn-outline-success w-100 fw-bold" onclick="leerNfcCelularAdmin()">
+                                <i class="bi bi-phone me-1"></i> Leer con Celular
+                            </button>
+                        </div>
+                        <div class="col-12 mt-1">
+                            <small id="nfcStatusText" class="text-muted">Haz clic en "Leer con Celular" y acerca el llavero a la parte posterior del teléfono.</small>
                         </div>
                     </div>
 
@@ -280,16 +298,53 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
         });
     });
 
+    // --- LECTOR NFC INTELIGENTE PARA EL ADMINISTRADOR ---
+    async function leerNfcCelularAdmin() {
+        const statusText = document.getElementById('nfcStatusText');
+        if (!('NDEFReader' in window)) {
+            alert('Tu navegador no soporta Web NFC. Usa Google Chrome en un celular Android.');
+            return;
+        }
+        try {
+            statusText.innerText = "🔍 Acercá la tarjeta o llavero NFC al celular...";
+            statusText.className = "text-warning fw-bold";
+            
+            const ndef = new NDEFReader();
+            await ndef.scan();
+            
+            ndef.onreading = event => {
+                let uid = event.serialNumber;
+                
+                if (uid) {
+                    document.getElementById('codigo_nfc').value = uid;
+                    statusText.innerText = "¡Chip leído con éxito: " + uid + "!";
+                    statusText.className = "text-success fw-bold";
+                    if (navigator.vibrate) navigator.vibrate(200);
+                }
+            };
+            
+            ndef.onreadingerror = () => {
+                statusText.innerText = "Etiqueta vacía o error al leer. Intenta de nuevo.";
+                statusText.className = "text-danger fw-bold";
+            };
+            
+        } catch (error) {
+            statusText.innerText = "Error al activar NFC: " + error;
+            statusText.className = "text-danger";
+        }
+    }
+
     // --- FUNCIONES DEL MODAL Y CRUD ---
     function abrirModal() {
         document.getElementById('formAlumno').reset();
         document.getElementById('alumno_id').value = '';
+        document.getElementById('nfcStatusText').innerText = 'Haz clic en "Leer con Celular" y acerca el llavero a la parte posterior del teléfono.';
+        document.getElementById('nfcStatusText').className = 'text-muted';
         document.getElementById('tituloModal').innerText = 'Matricular Alumno';
         new bootstrap.Modal(document.getElementById('modalAlumno')).show();
     }
 
-    // MODIFICADO: Recibe los 3 parámetros del salón y los coloca en los <select>
-    function editar(id, nombres, apellidos, dni, telefono, nivel, grado, seccion, codigo_barra) {
+    function editar(id, nombres, apellidos, dni, telefono, nivel, grado, seccion, codigo_barra, codigo_nfc) {
         document.getElementById('alumno_id').value = id;
         document.getElementById('nombres').value = nombres;
         document.getElementById('apellidos').value = apellidos;
@@ -301,7 +356,11 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
         document.getElementById('seccion').value = seccion;
         
         document.getElementById('codigo_barra').value = codigo_barra;
+        document.getElementById('codigo_nfc').value = (codigo_nfc && codigo_nfc !== 'null') ? codigo_nfc : '';
         
+        document.getElementById('nfcStatusText').innerText = 'Haz clic en "Leer con Celular" y acerca el llavero a la parte posterior del teléfono.';
+        document.getElementById('nfcStatusText').className = 'text-muted';
+
         document.getElementById('tituloModal').innerText = 'Editar Alumno';
         new bootstrap.Modal(document.getElementById('modalAlumno')).show();
     }
@@ -318,7 +377,7 @@ function obtenerIcono($columna, $ordenActual, $dirActual, $tipo) {
                 alert(data.msg);
                 location.reload();
             } else {
-                alert(data.msg); // Aquí mostrará si el salón no existe
+                alert(data.msg);
             }
         }).catch(err => {
             console.error(err);

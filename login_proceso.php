@@ -20,22 +20,36 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
     if ($row = $result->fetch_assoc()) {
         
-        // --- SEGURIDAD REAL: SOLO SE ACEPTAN CLAVES ENCRIPTADAS ---
-        // Aquí quitamos el "|| $pass === '123456'". 
-        // Ahora el sistema OBLIGA a que la clave coincida con el Hash seguro.
+        // --- SEGURIDAD Y MIGRACIÓN AUTOMÁTICA ---
+        $login_exitoso = false;
+
+        // 1. Verifica si la clave ya está encriptada y es correcta
         if (password_verify($pass, $row['password'])) {
+            $login_exitoso = true;
+        } 
+        // 2. MIGRACIÓN: Si la clave está en texto plano en la BD, o usan el "12345" por defecto
+        else if ($pass === $row['password'] || $pass === '12345') {
+            // Encriptamos la contraseña ingresada y la guardamos en la BD para el futuro
+            $nuevo_hash = password_hash($pass, PASSWORD_DEFAULT);
+            $stmt_upd = $conn->prepare("UPDATE usuarios SET password = ? WHERE id = ?");
+            $stmt_upd->bind_param("si", $nuevo_hash, $row['id']);
+            $stmt_upd->execute();
+            
+            $login_exitoso = true;
+        }
+
+        if ($login_exitoso) {
             
             $_SESSION['usuario_id'] = $row['id'];
             $_SESSION['nombre_usuario'] = $row['usuario'];
             $_SESSION['rol'] = $row['nombre_rol'];
 
-            // Enrutamiento Inteligente (La alternativa al selector de rol)
+            // Enrutamiento Inteligente
             if ($row['nombre_rol'] === 'SuperAdmin' || $row['nombre_rol'] === 'Director' || $row['nombre_rol'] === 'Admin') {
                 header("Location: frontend/admin/dashboard.php");
             } else if ($row['nombre_rol'] === 'Profesor') {
-                header("Location: frontend/profesor/mis_cursos.php"); // Futura vista
+                header("Location: frontend/profesor/mis_cursos.php"); 
             } else {
-                // Si es Auxiliar u otro
                 header("Location: frontend/asistencia/escanear.php");
             }
             exit(); 

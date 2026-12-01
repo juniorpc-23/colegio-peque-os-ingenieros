@@ -206,5 +206,4 @@ $res_noticias = $conn->query($sql_noticias);
     }
 </script>
 
-</body>
-</html>
+<?php include '../includes/footer_admin.php'; ?>

@@ -53,16 +53,16 @@ $res_cursos = $conn->query($sql_mis_cursos);
                             
                             <hr class="opacity-25">
 
-                            <div class="d-grid gap-2">
+                                <div class="d-grid gap-2">
                                 <!-- Botón para Pasar Lista -->
                                 <a href="pasar_lista.php?curso=<?php echo $curso['id_curso']; ?>&salon=<?php echo $curso['id_salon']; ?>" class="btn btn-outline-primary fw-bold">
                                     <i class="bi bi-list-check me-2"></i>Pasar Lista (Aula)
                                 </a>
                                 
-                                <!-- Botón para Calificaciones (Deshabilitado temporalmente hasta que hagamos ese módulo) -->
-                                <button class="btn btn-outline-secondary fw-bold" disabled>
-                                    <i class="bi bi-star me-2"></i>Registrar Notas
-                                </button>
+                                <!-- Botón para Calificaciones (AHORA ACTIVO) -->
+                                <a href="registrar_notas.php?curso=<?php echo $curso['id_curso']; ?>&salon=<?php echo $curso['id_salon']; ?>" class="btn btn-outline-success fw-bold">
+                                    <i class="bi bi-star-fill me-2"></i>Registrar Notas
+                                </a>
                             </div>
 
                         </div>
@@ -87,5 +87,4 @@ $res_cursos = $conn->query($sql_mis_cursos);
 </style>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-</body>
-</html>
+<?php include '../includes/footer_admin.php'; ?>
